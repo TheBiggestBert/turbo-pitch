@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Turbo Pitch — Arcade Car Soccer</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #071321;
+      color: #eef7ff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background:
+        radial-gradient(ellipse at 50% 5%, rgba(32, 99, 145, .24), transparent 55%),
+        #071321;
+    }
+
+    main { width: min(1120px, 100%); }
+
+    .topline {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 20px;
+      margin: 0 4px 14px;
+    }
+
+    .brand {
+      color: #63dbff;
+      font-size: .75rem;
+      font-weight: 900;
+      letter-spacing: .24em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 4px 0 0;
+      font-size: clamp(1.45rem, 3vw, 2.2rem);
+      letter-spacing: -.045em;
+    }
+
+    .hint {
+      color: #9eb4c9;
+      font-size: .83rem;
+      text-align: right;
+    }
+
+    .online-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 0 4px 12px;
+    }
+
+    .online-bar button,
+    .online-bar input {
+      min-height: 36px;
+      padding: 7px 11px;
+      border: 1px solid rgba(168, 218, 255, .25);
+      border-radius: 8px;
+      background: #10283a;
+      color: #eef7ff;
+      font: inherit;
+      font-size: .76rem;
+    }
+
+    .online-bar button { font-weight: 850; cursor: pointer; }
+    .online-bar button:hover { background: #1b4058; }
+    .online-bar input { width: 130px; text-transform: uppercase; }
+    .online-bar input::placeholder { color: #7892a6; }
+    .online-status { color: #9eb4c9; font-size: .75rem; }
+
+    .game {
+      position: relative;
+      overflow: hidden;
+      border: 1px solid rgba(168, 218, 255, .22);
+      border-radius: 18px;
+      background: #0c2437;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, .45), 0 0 42px rgba(31, 135, 195, .12);
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 5 / 3;
+      touch-action: none;
+    }
+
+    .hud {
+      position: absolute;
+      top: 16px;
+      left: 50%;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      transform: translateX(-50%);
+      pointer-events: none;
+      text-shadow: 0 2px 10px rgba(0,0,0,.7);
+    }
+
+    .team {
+      min-width: 62px;
+      font-size: .72rem;
+      font-weight: 900;
+      letter-spacing: .14em;
+    }
+
+    .team.blue { color: #68dcff; text-align: right; }
+    .team.orange { color: #ffb264; }
+
+    .scorebox {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 15px;
+      border: 1px solid rgba(220, 241, 255, .24);
+      border-radius: 10px;
+      background: rgba(3, 12, 21, .66);
+      font-size: clamp(1.35rem, 4vw, 2.2rem);
+      font-weight: 900;
+      line-height: 1;
+    }
+
+    .scorebox .blue-score { color: #68dcff; }
+    .scorebox .orange-score { color: #ffb264; }
+    .scorebox .colon { color: #6d8498; font-size: .8em; }
+
+    .notice {
+      position: absolute;
+      top: 24%;
+      left: 50%;
+      padding: 9px 18px;
+      border: 1px solid rgba(255,255,255,.2);
+      border-radius: 999px;
+      background: rgba(4, 15, 25, .72);
+      color: #fff;
+      font-size: clamp(1.1rem, 3vw, 1.8rem);
+      font-weight: 900;
+      letter-spacing: .12em;
+      opacity: 0;
+      transform: translate(-50%, -6px);
+      transition: opacity .16s ease, transform .16s ease;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .notice.show { opacity: 1; transform: translate(-50%, 0); }
+
+    .boost {
+      position: absolute;
+      bottom: 14px;
+      left: 18px;
+      width: min(180px, 30%);
+      pointer-events: none;
+    }
+
+    .boost-label {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 5px;
+      color: #d7edff;
+      font-size: .65rem;
+      font-weight: 900;
+      letter-spacing: .14em;
+      text-shadow: 0 1px 5px #06121c;
+    }
+
+    .boost-track {
+      height: 7px;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,.32);
+      border-radius: 8px;
+      background: rgba(2, 12, 20, .7);
+    }
+
+    .boost-fill {
+      width: 100%;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #39baff, #ffe779);
+      transition: width .08s linear;
+    }
+
+    .restart {
+      position: absolute;
+      right: 18px;
+      bottom: 16px;
+      padding: 7px 11px;
+      border: 1px solid rgba(255,255,255,.25);
+      border-radius: 8px;
+      background: rgba(3, 12, 21, .65);
+      color: #e8f4ff;
+      font: inherit;
+      font-size: .75rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .restart:hover { background: rgba(35, 91, 128, .82); }
+
+    .controls {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 9px 22px;
+      margin-top: 15px;
+      color: #a7bbce;
+      font-size: .78rem;
+    }
+
+    kbd {
+      display: inline-block;
+      min-width: 24px;
+      padding: 3px 6px;
+      border: 1px solid rgba(174, 211, 240, .24);
+      border-radius: 5px;
+      background: rgba(255,255,255,.05);
+      color: #edf7ff;
+      font: inherit;
+      font-size: .68rem;
+      font-weight: 800;
+      text-align: center;
+    }
+
+    @media (max-width: 600px) {
+      body { padding: 12px; }
+      .topline { align-items: start; flex-direction: column; gap: 6px; }
+      .hint { text-align: left; }
+      .hud { top: 9px; gap: 7px; }
+      .team { min-width: 38px; font-size: .55rem; }
+      .scorebox { gap: 8px; padding: 6px 10px; }
+      .boost { bottom: 9px; left: 10px; }
+      .boost-label { font-size: .53rem; }
+      .restart { right: 10px; bottom: 8px; padding: 5px 8px; font-size: .65rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="topline">
+      <div>
+        <div class="brand">Arcade sports // 01</div>
+        <h1>Turbo Pitch</h1>
+      </div>
+      <div class="hint">A fast little car-soccer showdown.<br>First to score wins the moment.</div>
+    </header>
+
+    <div class="online-bar" aria-label="Online multiplayer">
+      <button id="hostOnline" type="button">HOST ONLINE</button>
+      <input id="roomCode" maxlength="6" placeholder="ROOM CODE" aria-label="Room code">
+      <button id="joinOnline" type="button">JOIN ROOM</button>
+      <span class="online-status" id="onlineStatus" aria-live="polite">Offline mode</span>
+    </div>
+
+    <section class="game" aria-label="Turbo Pitch game">
+      <canvas id="pitch" aria-label="Top-down car soccer game"></canvas>
+      <div class="hud" aria-live="polite">
+        <span class="team blue" id="blueLabel">YOU</span>
+        <div class="scorebox"><span class="blue-score" id="blueScore">0</span><span class="colon">:</span><span class="orange-score" id="orangeScore">0</span></div>
+        <span class="team orange" id="orangeLabel">RIVAL</span>
+      </div>
+      <div class="notice" id="notice">KICK OFF!</div>
+      <div class="boost">
+        <div class="boost-label"><span>BOOST</span><span id="boostValue">100</span></div>
+        <div class="boost-track"><div class="boost-fill" id="boostFill"></div></div>
+      </div>
+      <button class="restart" id="restart" type="button">NEW MATCH · R</button>
+    </section>
+
+    <div class="controls">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive &amp; steer</span>
+      <span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> also works</span>
+      <span><kbd>SHIFT</kbd> Boost</span>
+      <span><kbd>R</kbd> New match</span>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      const canvas = document.querySelector("#pitch");
+      const ctx = canvas.getContext("2d");
+      const blueScoreEl = document.querySelector("#blueScore");
+      const orangeScoreEl = document.querySelector("#orangeScore");
+      const boostFill = document.querySelector("#boostFill");
+      const boostValue = document.querySelector("#boostValue");
+      const notice = document.querySelector("#notice");
+      const onlineStatus = document.querySelector("#onlineStatus");
+      const roomCodeInput = document.querySelector("#roomCode");
+      const blueLabel = document.querySelector("#blueLabel");
+      const orangeLabel = document.querySelector("#orangeLabel");
+
+      const W = 1000, H = 600;
+      const field = { left: 66, right: 934, top: 74, bottom: 526 };
+      const goalTop = 218, goalBottom = 382;
+      const keys = new Set();
+      const remoteKeys = new Set();
+      let blueScore = 0, orangeScore = 0, boost = 100, orangeBoost = 100;
+      let lastTime = 0, lastStateSent = 0, noticeTimer = 0;
+      let gameOver = false;
+      let socket = null, onlineRole = "offline", roomCode = "";
+
+      const ball = { x: W / 2, y: H / 2, vx: 0, vy: 0, r: 16 };
+      const player = makeCar(255, H / 2, 0, "#35c8ff", "#d9f7ff");
+      const rival = makeCar(745, H / 2, Math.PI, "#ff8c43", "#fff0d6");
+
+      function makeCar(x, y, angle, color, trim) {
+        return { x, y, angle, vx: 0, vy: 0, color, trim, r: 23, boostFx: 0 };
+      }
+
+      function resize() {
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+        ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+      }
+      window.addEventListener("resize", resize);
+      resize();
+
+      function resetPositions() {
+        player.x = 255; player.y = H / 2; player.angle = 0; player.vx = 0; player.vy = 0;
+        rival.x = 745; rival.y = H / 2; rival.angle = Math.PI; rival.vx = 0; rival.vy = 0;
+        ball.x = W / 2; ball.y = H / 2; ball.vx = 0; ball.vy = 0;
+      }
+
+      function newMatch() {
+        if (onlineRole === "guest") {
+          onlineStatus.textContent = "The host controls match resets";
+          return;
+        }
+        blueScore = 0; orangeScore = 0; boost = 100; gameOver = false;
+        orangeBoost = 100;
+        blueScoreEl.textContent = "0"; orangeScoreEl.textContent = "0";
+        notice.textContent = "KICK OFF!";
+        showNotice(900);
+        resetPositions();
+      }
+
+      function showNotice(duration) {
+        notice.classList.add("show");
+        clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(() => notice.classList.remove("show"), duration);
+      }
+
+      function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+
+      function driveCar(car, throttle, steer, dt, boosting = false) {
+        car.angle += steer * (1.9 + Math.min(Math.hypot(car.vx, car.vy) / 110, 1.2)) * dt;
+        const forwardX = Math.cos(car.angle), forwardY = Math.sin(car.angle);
+        const accel = boosting ? 430 : 260;
+        car.vx += forwardX * throttle * accel * dt;
+        car.vy += forwardY * throttle * accel * dt;
+        if (boosting) {
+          car.boostFx = .12;
+          car.vx += forwardX * 330 * dt;
+          car.vy += forwardY * 330 * dt;
+        }
+        const speed = Math.hypot(car.vx, car.vy);
+        const maxSpeed = boosting ? 390 : 300;
+        if (speed > maxSpeed) {
+          car.vx = car.vx / speed * maxSpeed;
+          car.vy = car.vy / speed * maxSpeed;
+        }
+        const drag = Math.pow(.982, dt * 60);
+        car.vx *= drag; car.vy *= drag;
+        car.x += car.vx * dt; car.y += car.vy * dt;
+        car.x = clamp(car.x, field.left + car.r, field.right - car.r);
+        car.y = clamp(car.y, field.top + car.r, field.bottom - car.r);
+        car.boostFx = Math.max(0, car.boostFx - dt);
+      }
+
+      function update(dt) {
+        if (gameOver) return;
+        if (onlineRole === "guest") return;
+        const forward = keys.has("w") || keys.has("arrowup");
+        const reverse = keys.has("s") || keys.has("arrowdown");
+        const left = keys.has("a") || keys.has("arrowleft");
+        const right = keys.has("d") || keys.has("arrowright");
+        const boosting = (keys.has("shift") || keys.has(" ")) && boost > 0 && forward;
+        driveCar(player, forward ? 1 : reverse ? -.72 : 0, (left ? -1 : 0) + (right ? 1 : 0), dt, boosting);
+        boost = Math.min(100, boost + (boosting ? 0 : 7) * dt);
+
+        if (onlineRole === "host") {
+          const remoteForward = remoteKeys.has("w") || remoteKeys.has("arrowup");
+          const remoteReverse = remoteKeys.has("s") || remoteKeys.has("arrowdown");
+          const remoteLeft = remoteKeys.has("a") || remoteKeys.has("arrowleft");
+          const remoteRight = remoteKeys.has("d") || remoteKeys.has("arrowright");
+          const remoteBoosting = (remoteKeys.has("shift") || remoteKeys.has(" ")) && orangeBoost > 0 && remoteForward;
+          driveCar(rival, remoteForward ? 1 : remoteReverse ? -.72 : 0, (remoteLeft ? -1 : 0) + (remoteRight ? 1 : 0), dt, remoteBoosting);
+          orangeBoost = Math.min(100, orangeBoost + (remoteBoosting ? 0 : 7) * dt);
+        } else {
+          const dx = ball.x - rival.x, dy = ball.y - rival.y;
+          const targetAngle = Math.atan2(dy, dx);
+          const angleDelta = Math.atan2(Math.sin(targetAngle - rival.angle), Math.cos(targetAngle - rival.angle));
+          const botSteer = Math.abs(angleDelta) > .12 ? Math.sign(angleDelta) : 0;
+          driveCar(rival, Math.abs(angleDelta) > 2.2 ? -.4 : .82, botSteer, dt, false);
+        }
+
+        collideWithBall(player, 86);
+        collideWithBall(rival, 72);
+        collideCars();
+
+        ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+        ball.vx *= Math.pow(.993, dt * 60);
+        ball.vy *= Math.pow(.993, dt * 60);
+        const inGoalLane = ball.y > goalTop && ball.y < goalBottom;
+        if (ball.x < field.left && inGoalLane) { score("orange"); return; }
+        if (ball.x > field.right && inGoalLane) { score("blue"); return; }
+        if (!inGoalLane) {
+          if (ball.x - ball.r < field.left) { ball.x = field.left + ball.r; ball.vx = Math.abs(ball.vx) * .78; }
+          if (ball.x + ball.r > field.right) { ball.x = field.right - ball.r; ball.vx = -Math.abs(ball.vx) * .78; }
+        }
+        if (ball.y - ball.r < field.top) { ball.y = field.top + ball.r; ball.vy = Math.abs(ball.vy) * .78; }
+        if (ball.y + ball.r > field.bottom) { ball.y = field.bottom - ball.r; ball.vy = -Math.abs(ball.vy) * .78; }
+        ball.vx = clamp(ball.vx, -520, 520); ball.vy = clamp(ball.vy, -520, 520);
+      }
+
+      function collideWithBall(car, force) {
+        const dx = ball.x - car.x, dy = ball.y - car.y;
+        const distance = Math.hypot(dx, dy) || 0.001;
+        const minDistance = car.r + ball.r;
+        if (distance >= minDistance) return;
+        const nx = dx / distance, ny = dy / distance;
+        const overlap = minDistance - distance;
+        ball.x += nx * overlap; ball.y += ny * overlap;
+        const relative = (car.vx - ball.vx) * nx + (car.vy - ball.vy) * ny;
+        const impulse = Math.max(force, relative + force * .55);
+        ball.vx += nx * impulse;
+        ball.vy += ny * impulse;
+        ball.vx += car.vx * .22;
+        ball.vy += car.vy * .22;
+        car.vx -= nx * impulse * .12;
+        car.vy -= ny * impulse * .12;
+      }
+
+      function collideCars() {
+        const dx = rival.x - player.x, dy = rival.y - player.y;
+        const dist = Math.hypot(dx, dy) || .001;
+        const minDist = player.r + rival.r;
+        if (dist >= minDist) return;
+        const nx = dx / dist, ny = dy / dist, overlap = minDist - dist;
+        player.x -= nx * overlap * .5; player.y -= ny * overlap * .5;
+        rival.x += nx * overlap * .5; rival.y += ny * overlap * .5;
+        player.vx -= nx * 22; player.vy -= ny * 22;
+        rival.vx += nx * 22; rival.vy += ny * 22;
+      }
+
+      function score(team) {
+        if (team === "blue") { blueScore++; blueScoreEl.textContent = blueScore; }
+        else { orangeScore++; orangeScoreEl.textContent = orangeScore; }
+        if (blueScore >= 5 || orangeScore >= 5) {
+          gameOver = true;
+          notice.textContent = blueScore > orangeScore ? "YOU WIN!" : "RIVAL WINS";
+          showNotice(100000);
+        } else {
+          notice.textContent = team === "blue" ? "GOAL!" : "RIVAL SCORES";
+          showNotice(1100);
+          resetPositions();
+        }
+      }
+
+      function updateOnlineLabels() {
+        blueLabel.textContent = onlineRole === "guest" ? "HOST" : "YOU";
+        orangeLabel.textContent = onlineRole === "guest" ? "YOU" : onlineRole === "host" ? "RIVAL" : "RIVAL";
+      }
+
+      function sendInput() {
+        if (socket?.readyState === WebSocket.OPEN && onlineRole === "guest") {
+          socket.send(JSON.stringify({ type: "input", keys: [...keys] }));
+        }
+      }
+
+      function applyState(state) {
+        if (!state || !state.ball || !state.player || !state.rival) return;
+        const previousBlue = blueScore, previousOrange = orangeScore;
+        Object.assign(ball, state.ball);
+        Object.assign(player, state.player);
+        Object.assign(rival, state.rival);
+        blueScore = state.blueScore;
+        orangeScore = state.orangeScore;
+        boost = state.boost;
+        orangeBoost = state.orangeBoost;
+        gameOver = Boolean(state.gameOver);
+        blueScoreEl.textContent = blueScore;
+        orangeScoreEl.textContent = orangeScore;
+        if (blueScore !== previousBlue || orangeScore !== previousOrange) {
+          notice.textContent = blueScore > previousBlue ? "HOST SCORES" : "GOAL!";
+          if (gameOver) notice.textContent = blueScore > orangeScore ? "HOST WINS!" : "YOU WIN!";
+          showNotice(gameOver ? 100000 : 1100);
+        }
+      }
+
+      function connectOnline(action, code = "") {
+        if (socket && socket.readyState <= WebSocket.OPEN) socket.close();
+        onlineStatus.textContent = "Connecting…";
+        onlineRole = "offline";
+        roomCode = "";
+        remoteKeys.clear();
+        const address = location.protocol === "file:"
+          ? "ws://localhost:3000"
+          : `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`;
+        const connection = new WebSocket(address);
+        socket = connection;
+        connection.addEventListener("open", () => {
+          connection.send(JSON.stringify(action === "create"
+            ? { type: "create" }
+            : { type: "join", room: code }));
+        });
+        connection.addEventListener("message", event => {
+          let message;
+          try { message = JSON.parse(event.data); }
+          catch { onlineStatus.textContent = "Received invalid server data"; return; }
+          if (message.type === "welcome") {
+            onlineRole = message.role;
+            roomCode = message.room;
+            roomCodeInput.value = roomCode;
+            updateOnlineLabels();
+            onlineStatus.textContent = `Room ${roomCode} · ${onlineRole === "host" ? "Share this code" : "Connected as player 2"}`;
+          } else if (message.type === "peer-joined") {
+            onlineStatus.textContent = `Room ${roomCode} · opponent connected`;
+          } else if (message.type === "peer-left") {
+            remoteKeys.clear();
+            onlineStatus.textContent = `Room ${roomCode} · opponent disconnected`;
+          } else if (message.type === "input" && onlineRole === "host" && Array.isArray(message.keys)) {
+            remoteKeys.clear();
+            for (const key of message.keys) remoteKeys.add(key);
+          } else if (message.type === "state" && onlineRole === "guest") {
+            applyState(message.state);
+          } else if (message.type === "error") {
+            onlineStatus.textContent = message.message;
+          }
+        });
+        connection.addEventListener("close", () => {
+          if (socket !== connection) return;
+          if (onlineRole !== "offline") onlineStatus.textContent = "Connection closed · offline mode";
+          onlineRole = "offline";
+          remoteKeys.clear();
+          updateOnlineLabels();
+        });
+        connection.addEventListener("error", () => {
+          onlineStatus.textContent = "Can't reach server; start server.js first";
+        });
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, W, H);
+        const bg = ctx.createLinearGradient(0, 0, 0, H);
+        bg.addColorStop(0, "#102e43"); bg.addColorStop(1, "#071b2b");
+        ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+        drawStands();
+        ctx.fillStyle = "#123b4c";
+        ctx.fillRect(field.left, field.top, field.right - field.left, field.bottom - field.top);
+        ctx.save();
+        ctx.beginPath(); ctx.rect(field.left, field.top, field.right - field.left, field.bottom - field.top); ctx.clip();
+        for (let i = 0; i < 10; i++) {
+          ctx.fillStyle = i % 2 ? "rgba(89, 190, 173, .035)" : "rgba(5, 23, 35, .08)";
+          ctx.fillRect(field.left + i * (field.right - field.left) / 10, field.top, (field.right - field.left) / 10, field.bottom - field.top);
+        }
+        ctx.strokeStyle = "rgba(189, 234, 239, .25)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(field.left, field.top, field.right - field.left, field.bottom - field.top);
+        ctx.beginPath(); ctx.moveTo(W/2, field.top); ctx.lineTo(W/2, field.bottom); ctx.stroke();
+        ctx.beginPath(); ctx.arc(W/2, H/2, 72, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "rgba(198, 238, 241, .48)";
+        ctx.beginPath(); ctx.arc(W/2, H/2, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+
+        drawGoal(field.left - 18, goalTop, 18, goalBottom - goalTop, "#36c9ff");
+        drawGoal(field.right, goalTop, 18, goalBottom - goalTop, "#ff914c");
+        drawCar(player);
+        drawCar(rival);
+        drawBall();
+        const shownBoost = onlineRole === "guest" ? orangeBoost : boost;
+        boostFill.style.width = `${shownBoost}%`;
+        boostValue.textContent = Math.round(shownBoost);
+        requestAnimationFrame(loop);
+      }
+
+      function drawStands() {
+        for (let row = 0; row < 2; row++) {
+          ctx.fillStyle = row ? "#0a1c2a" : "#0c2232";
+          ctx.fillRect(0, row ? 35 : 0, W, 32);
+          for (let i = 0; i < 76; i++) {
+            const x = 8 + i * 13.2, y = 10 + row * 34;
+            ctx.fillStyle = ["#29647a", "#b98152", "#4b8d84", "#34506a"][i % 4];
+            ctx.globalAlpha = .45 + ((i * 13) % 4) * .1;
+            ctx.fillRect(x, y, 4, 7);
+          }
+        }
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = "#0a1c2a";
+        ctx.fillRect(0, 533, W, 67);
+        for (let i = 0; i < 76; i++) {
+          ctx.fillStyle = ["#29647a", "#b98152", "#4b8d84", "#34506a"][i % 4];
+          ctx.globalAlpha = .4 + ((i * 7) % 5) * .1;
+          ctx.fillRect(8 + i * 13.2, 557 + (i % 2) * 13, 4, 7);
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function drawGoal(x, y, width, height, color) {
+        ctx.save();
+        ctx.fillStyle = color; ctx.globalAlpha = .2; ctx.fillRect(x, y, width, height);
+        ctx.globalAlpha = .85; ctx.strokeStyle = color; ctx.lineWidth = 3;
+        ctx.strokeRect(x, y, width, height);
+        ctx.globalAlpha = .22; ctx.lineWidth = 1;
+        for (let yy = y + 10; yy < y + height; yy += 16) {
+          ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + width, yy); ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawCar(car) {
+        ctx.save();
+        ctx.translate(car.x, car.y);
+        ctx.rotate(car.angle);
+        if (car.boostFx > 0) {
+          ctx.fillStyle = "#ffe27a";
+          ctx.globalAlpha = .9;
+          ctx.beginPath(); ctx.moveTo(-20, -7); ctx.lineTo(-38 - Math.random() * 12, 0); ctx.lineTo(-20, 7); ctx.closePath(); ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+        ctx.shadowColor = car.color; ctx.shadowBlur = 14;
+        ctx.fillStyle = "#06131c";
+        roundedRect(-21, -16, 43, 32, 9); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = car.color;
+        roundedRect(-22, -13, 43, 26, 8); ctx.fill();
+        ctx.fillStyle = car.trim;
+        roundedRect(-4, -10, 15, 20, 5); ctx.fill();
+        ctx.fillStyle = "rgba(3, 15, 24, .8)";
+        roundedRect(-13, -9, 12, 18, 4); ctx.fill();
+        ctx.fillStyle = "#fff4d2";
+        ctx.fillRect(16, -9, 3, 5); ctx.fillRect(16, 4, 3, 5);
+        ctx.fillStyle = "#ff4f59";
+        ctx.fillRect(-21, -9, 3, 5); ctx.fillRect(-21, 4, 3, 5);
+        ctx.restore();
+      }
+
+      function roundedRect(x, y, width, height, radius) {
+        ctx.beginPath();
+        ctx.roundRect(x, y, width, height, radius);
+      }
+
+      function drawBall() {
+        ctx.save();
+        ctx.shadowColor = "rgba(216, 245, 255, .75)"; ctx.shadowBlur = 18;
+        const gradient = ctx.createRadialGradient(ball.x - 6, ball.y - 7, 2, ball.x, ball.y, ball.r);
+        gradient.addColorStop(0, "#ffffff"); gradient.addColorStop(.55, "#e5f4f6"); gradient.addColorStop(1, "#89a9b5");
+        ctx.fillStyle = gradient;
+        ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "rgba(39, 73, 89, .45)"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r * .56, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+
+      function loop(time) {
+        const dt = Math.min((time - (lastTime || time)) / 1000, .033);
+        lastTime = time;
+        update(dt);
+        if (onlineRole === "host" && socket?.readyState === WebSocket.OPEN && time - lastStateSent >= 50) {
+          lastStateSent = time;
+          socket.send(JSON.stringify({
+            type: "state",
+            state: { ball, player, rival, blueScore, orangeScore, boost, orangeBoost, gameOver }
+          }));
+        }
+        draw();
+      }
+
+      window.addEventListener("keydown", event => {
+        const key = event.key.toLowerCase();
+        if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) event.preventDefault();
+        keys.add(key);
+        if (key === "r" && onlineRole !== "guest") newMatch();
+        sendInput();
+      });
+      window.addEventListener("keyup", event => {
+        keys.delete(event.key.toLowerCase());
+        sendInput();
+      });
+      window.addEventListener("blur", () => {
+        keys.clear();
+        sendInput();
+      });
+      document.querySelector("#restart").addEventListener("click", newMatch);
+      document.querySelector("#hostOnline").addEventListener("click", () => connectOnline("create"));
+      document.querySelector("#joinOnline").addEventListener("click", () => {
+        const code = roomCodeInput.value.trim().toUpperCase();
+        if (!/^[A-Z0-9]{6}$/.test(code)) {
+          onlineStatus.textContent = "Enter a 6-character room code";
+          return;
+        }
+        connectOnline("join", code);
+      });
+      showNotice(1100);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
