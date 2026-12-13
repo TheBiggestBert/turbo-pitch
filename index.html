@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
-  <title>Turbo Pitch — Arcade Car Soccer</title>
+  <title>Turbo Arena — 3D Car Soccer</title>
   <style>
     :root {
       color-scheme: dark;
@@ -98,12 +98,14 @@
       box-shadow: 0 28px 90px rgba(0, 0, 0, .45), 0 0 42px rgba(31, 135, 195, .12);
     }
 
-    canvas {
+    #pitch {
       display: block;
       width: 100%;
       aspect-ratio: 5 / 3;
       touch-action: none;
     }
+
+    .game { background: #071321; }
 
     .hud {
       position: absolute;
@@ -258,10 +260,10 @@
   <main>
     <header class="topline">
       <div>
-        <div class="brand">Arcade sports // 01</div>
-        <h1>Turbo Pitch</h1>
+        <div class="brand">Neon Circuit // 3D Car Soccer</div>
+        <h1>Turbo Arena</h1>
       </div>
-      <div class="hint">A fast little car-soccer showdown.<br>First to score wins the moment.</div>
+      <div class="hint">Hit the pitch. Chase the ball.<br>Score five to take the match.</div>
     </header>
 
     <div class="online-bar" aria-label="Peer-to-peer multiplayer">
@@ -275,7 +277,7 @@
     </div>
 
     <section class="game" aria-label="Turbo Pitch game">
-      <canvas id="pitch" aria-label="Top-down car soccer game"></canvas>
+      <canvas id="pitch" aria-label="3D car soccer game"></canvas>
       <div class="hud" aria-live="polite">
         <span class="team blue" id="blueLabel">YOU</span>
         <div class="scorebox"><span class="blue-score" id="blueScore">0</span><span class="colon">:</span><span class="orange-score" id="orangeScore">0</span></div>
@@ -293,14 +295,15 @@
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive &amp; steer</span>
       <span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> also works</span>
       <span><kbd>SHIFT</kbd> Boost</span>
+      <span><kbd>SPACE</kbd> Jump</span>
       <span><kbd>R</kbd> New match</span>
     </div>
   </main>
 
-  <script>
+  <script type="module">
+    import * as THREE from "./vendor/three.min.js";
     (() => {
       const canvas = document.querySelector("#pitch");
-      const ctx = canvas.getContext("2d");
       const blueScoreEl = document.querySelector("#blueScore");
       const orangeScoreEl = document.querySelector("#orangeScore");
       const boostFill = document.querySelector("#boostFill");
@@ -314,27 +317,301 @@
       const W = 1000, H = 600;
       const field = { left: 66, right: 934, top: 74, bottom: 526 };
       const goalTop = 218, goalBottom = 382;
+      const SCALE = .03;
       const keys = new Set();
       const remoteKeys = new Set();
       let blueScore = 0, orangeScore = 0, boost = 100, orangeBoost = 100;
       let lastTime = 0, lastStateSent = 0, noticeTimer = 0;
       let gameOver = false;
       let peerConnection = null, dataChannel = null, onlineRole = "offline";
+      let playerJumpHeld = false, rivalJumpHeld = false;
 
-      const ball = { x: W / 2, y: H / 2, vx: 0, vy: 0, r: 16 };
+      const ball = { x: W / 2, y: H / 2, vx: 0, vy: 0, height: 0, vz: 0, r: 16 };
       const player = makeCar(255, H / 2, 0, "#35c8ff", "#d9f7ff");
       const rival = makeCar(745, H / 2, Math.PI, "#ff8c43", "#fff0d6");
 
       function makeCar(x, y, angle, color, trim) {
-        return { x, y, angle, vx: 0, vy: 0, color, trim, r: 23, boostFx: 0 };
+        return { x, y, angle, vx: 0, vy: 0, height: 0, vz: 0, color, trim, r: 23, boostFx: 0 };
+      }
+
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color("#071321");
+      scene.fog = new THREE.Fog("#071321", 28, 62);
+      const camera = new THREE.PerspectiveCamera(54, 5 / 3, .1, 100);
+      const cameraLook = new THREE.Vector3();
+      const cameraPosition = new THREE.Vector3();
+      const world = new THREE.Group();
+      scene.add(world);
+      const playerModel = createCarModel("#35c8ff", "#d9f7ff");
+      const rivalModel = createCarModel("#ff8c43", "#fff0d6");
+      const ballModel = createBallModel();
+      world.add(playerModel, rivalModel, ballModel);
+      createArena();
+
+      const skyLight = new THREE.HemisphereLight("#bdeaff", "#132238", 2);
+      scene.add(skyLight);
+      const sun = new THREE.DirectionalLight("#fff2db", 3.2);
+      sun.position.set(-5, 15, 8);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(2048, 2048);
+      sun.shadow.camera.left = -22;
+      sun.shadow.camera.right = 22;
+      sun.shadow.camera.top = 16;
+      sun.shadow.camera.bottom = -16;
+      scene.add(sun);
+      addStadiumLights();
+
+      function material(color, roughness = .55, metalness = .12, extra = {}) {
+        return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+      }
+
+      function box(parent, width, height, depth, color, x, y, z, options = {}) {
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(width, height, depth),
+          material(color, options.roughness ?? .55, options.metalness ?? .1, {
+            emissive: options.emissive || "#000000",
+            emissiveIntensity: options.emissiveIntensity || 0
+          })
+        );
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        return mesh;
+      }
+
+      function createCarModel(bodyColor, trimColor) {
+        const root = new THREE.Group();
+        const shell = new THREE.Group();
+        const wheels = [];
+        root.add(shell);
+        box(shell, 1.48, .34, .82, bodyColor, 0, .39, 0, { metalness: .42, roughness: .32 });
+        box(shell, .82, .34, .65, trimColor, -.04, .69, 0, { metalness: .28, roughness: .27 });
+        box(shell, .42, .27, .61, "#122332", .02, .72, 0, { metalness: .4, roughness: .22 });
+        box(shell, .22, .13, .86, trimColor, .49, .31, 0, { metalness: .35 });
+        box(shell, .28, .12, .91, "#111b27", -.56, .26, 0, { metalness: .4 });
+        const wheelMaterial = material("#11151d", .79, .08);
+        const wheelTrim = material("#a7c7d9", .35, .58);
+        for (const x of [-.47, .48]) for (const z of [-.44, .44]) {
+          const tire = new THREE.Mesh(new THREE.CylinderGeometry(.2, .2, .14, 16), wheelMaterial);
+          tire.rotation.x = Math.PI / 2;
+          tire.position.set(x, .24, z);
+          tire.castShadow = true;
+          root.add(tire);
+          wheels.push(tire);
+          const hub = new THREE.Mesh(new THREE.CylinderGeometry(.095, .095, .15, 12), wheelTrim);
+          hub.rotation.x = Math.PI / 2;
+          hub.position.set(x, .24, z * 1.02);
+          root.add(hub);
+        }
+        for (const z of [-.27, .27]) {
+          const lamp = new THREE.Mesh(
+            new THREE.BoxGeometry(.06, .105, .13),
+            new THREE.MeshStandardMaterial({ color: "#eaffff", emissive: trimColor, emissiveIntensity: 1.8 })
+          );
+          lamp.position.set(.76, .43, z);
+          root.add(lamp);
+          const tail = new THREE.Mesh(
+            new THREE.BoxGeometry(.04, .09, .12),
+            new THREE.MeshStandardMaterial({ color: "#ff3b4e", emissive: "#ff1428", emissiveIntensity: 1.1 })
+          );
+          tail.position.set(-.76, .4, z);
+          root.add(tail);
+        }
+        const flame = new THREE.Mesh(
+          new THREE.ConeGeometry(.2, .8, 12),
+          new THREE.MeshBasicMaterial({ color: "#ffdf74", transparent: true, opacity: .9 })
+        );
+        flame.rotation.z = Math.PI / 2;
+        flame.position.set(-.94, .36, 0);
+        flame.visible = false;
+        root.add(flame);
+        root.userData.flame = flame;
+        root.userData.shell = shell;
+        root.userData.wheels = wheels;
+        root.traverse(object => {
+          if (object.isMesh) object.castShadow = true;
+        });
+        return root;
+      }
+
+      function createBallModel() {
+        const root = new THREE.Group();
+        const sphere = new THREE.Mesh(
+          new THREE.SphereGeometry(.48, 32, 24),
+          material("#e8f5f8", .27, .08)
+        );
+        sphere.castShadow = true;
+        root.add(sphere);
+        const seamMaterial = new THREE.MeshStandardMaterial({
+          color: "#708895", roughness: .62, transparent: true, opacity: .62
+        });
+        for (let i = 0; i < 3; i++) {
+          const seam = new THREE.Mesh(new THREE.TorusGeometry(.482, .009, 5, 48), seamMaterial);
+          seam.rotation.set(i * Math.PI / 3, 0, Math.PI / 2);
+          root.add(seam);
+        }
+        const glow = new THREE.PointLight("#c9f3ff", 1.4, 3.5);
+        root.add(glow);
+        return root;
+      }
+
+      function createArena() {
+        const ground = new THREE.Mesh(
+          new THREE.PlaneGeometry(110, 90),
+          material("#091724", .94, .02)
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.position.y = -.12;
+        ground.receiveShadow = true;
+        world.add(ground);
+
+        const pitchLength = (field.right - field.left) * SCALE;
+        const pitchWidth = (field.bottom - field.top) * SCALE;
+        const pitch = new THREE.Mesh(
+          new THREE.PlaneGeometry(pitchLength, pitchWidth),
+          material("#17604d", .88, .04)
+        );
+        pitch.rotation.x = -Math.PI / 2;
+        pitch.receiveShadow = true;
+        world.add(pitch);
+
+        for (let i = 0; i < 12; i++) {
+          const stripe = new THREE.Mesh(
+            new THREE.PlaneGeometry(pitchLength / 12, pitchWidth),
+            material(i % 2 ? "#195d4c" : "#1d6953", .9, .02)
+          );
+          stripe.rotation.x = -Math.PI / 2;
+          stripe.position.set(-pitchLength / 2 + pitchLength * (i + .5) / 12, .008, 0);
+          stripe.receiveShadow = true;
+          world.add(stripe);
+        }
+
+        const lineMaterial = material("#d4f5dc", .7, .04, { emissive: "#b2ffd0", emissiveIntensity: .12 });
+        function pitchLine(width, depth, x, z, y = .025) {
+          const line = new THREE.Mesh(new THREE.BoxGeometry(width, .025, depth), lineMaterial);
+          line.position.set(x, y, z);
+          world.add(line);
+        }
+        pitchLine(pitchLength, .045, 0, -pitchWidth / 2);
+        pitchLine(pitchLength, .045, 0, pitchWidth / 2);
+        pitchLine(.045, pitchWidth, -pitchLength / 2, 0);
+        pitchLine(.045, pitchWidth, pitchLength / 2, 0);
+        pitchLine(.04, pitchWidth, 0, 0);
+        const centerRing = new THREE.Mesh(
+          new THREE.TorusGeometry(2.16, .025, 6, 80),
+          lineMaterial
+        );
+        centerRing.rotation.x = Math.PI / 2;
+        centerRing.position.y = .035;
+        world.add(centerRing);
+        const spot = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, .025, 16), lineMaterial);
+        spot.position.y = .03;
+        world.add(spot);
+
+        const goalHalfWidth = (goalBottom - goalTop) * SCALE / 2;
+        for (const side of [-1, 1]) {
+          const goalX = side * (pitchLength / 2 + 1.35);
+          const goalMaterial = material(side < 0 ? "#32caff" : "#ff9654", .36, .34, {
+            emissive: side < 0 ? "#138dce" : "#d85d20",
+            emissiveIntensity: .42
+          });
+          const frameParts = [
+            [ .13, 2.45, .13, goalX, 1.22, -goalHalfWidth ],
+            [ .13, 2.45, .13, goalX, 1.22, goalHalfWidth ],
+            [ .13, .13, goalHalfWidth * 2, goalX, 2.44, 0 ]
+          ];
+          for (const [w, h, d, x, y, z] of frameParts) {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), goalMaterial);
+            post.position.set(x, y, z);
+            post.castShadow = true;
+            world.add(post);
+          }
+          const netMat = new THREE.MeshStandardMaterial({
+            color: side < 0 ? "#1e91b4" : "#bd6432",
+            wireframe: true,
+            transparent: true,
+            opacity: .32
+          });
+          const net = new THREE.Mesh(new THREE.BoxGeometry(2.35, 2.3, goalHalfWidth * 2), netMat);
+          net.position.set(goalX - side * 1.1, 1.16, 0);
+          world.add(net);
+          const goalMark = new THREE.Mesh(
+            new THREE.PlaneGeometry(2.35, goalHalfWidth * 2),
+            new THREE.MeshBasicMaterial({ color: side < 0 ? "#159dc6" : "#ce692e", transparent: true, opacity: .17 })
+          );
+          goalMark.rotation.x = -Math.PI / 2;
+          goalMark.position.set(goalX - side * .9, .018, 0);
+          world.add(goalMark);
+        }
+
+        const boardMat = material("#172b3b", .44, .45, { emissive: "#071522", emissiveIntensity: .12 });
+        for (const z of [-pitchWidth / 2 - .18, pitchWidth / 2 + .18]) {
+          const board = new THREE.Mesh(new THREE.BoxGeometry(pitchLength + 2.6, .9, .28), boardMat);
+          board.position.set(0, .44, z);
+          board.castShadow = true;
+          board.receiveShadow = true;
+          world.add(board);
+          const rail = new THREE.Mesh(
+            new THREE.BoxGeometry(pitchLength + 2.6, .08, .34),
+            material("#69daf2", .3, .48, { emissive: "#198bb3", emissiveIntensity: .55 })
+          );
+          rail.position.set(0, .88, z);
+          world.add(rail);
+        }
+        for (const x of [-pitchLength / 2 - .25, pitchLength / 2 + .25]) {
+          for (const z of [-pitchWidth / 2 - .25, pitchWidth / 2 + .25]) {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(.32, 1.2, .32), boardMat);
+            post.position.set(x, .58, z);
+            world.add(post);
+          }
+        }
+
+        for (let i = 0; i < 100; i++) {
+          const side = i % 2 ? -1 : 1;
+          const x = -17 + (i % 50) * .7;
+          const z = side * (8.5 + (i % 3) * .45);
+          const height = .28 + ((i * 17) % 7) * .075;
+            const colors = ["#174b69", "#a75d3e", "#337a6d", "#334c75", "#c08a4d"];
+          const fan = new THREE.Mesh(
+            new THREE.BoxGeometry(.15, height, .16),
+            new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: .84 })
+          );
+          fan.position.set(x, 1.15 + height / 2, z);
+          world.add(fan);
+        }
+      }
+
+      function addStadiumLights() {
+        for (const x of [-13, 0, 13]) {
+          for (const z of [-8, 8]) {
+            const light = new THREE.PointLight("#b7eaff", 38, 24, 2);
+            light.position.set(x, 8, z);
+            scene.add(light);
+            const lamp = new THREE.Mesh(
+              new THREE.SphereGeometry(.15, 12, 8),
+              new THREE.MeshBasicMaterial({ color: "#d5f3ff" })
+            );
+            lamp.position.copy(light.position);
+            world.add(lamp);
+          }
+        }
       }
 
       function resize() {
         const rect = canvas.getBoundingClientRect();
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.round(rect.width * dpr);
-        canvas.height = Math.round(rect.height * dpr);
-        ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(rect.width, rect.height, false);
+        camera.aspect = rect.width / rect.height;
+        camera.updateProjectionMatrix();
       }
       window.addEventListener("resize", resize);
       resize();
@@ -342,7 +619,9 @@
       function resetPositions() {
         player.x = 255; player.y = H / 2; player.angle = 0; player.vx = 0; player.vy = 0;
         rival.x = 745; rival.y = H / 2; rival.angle = Math.PI; rival.vx = 0; rival.vy = 0;
-        ball.x = W / 2; ball.y = H / 2; ball.vx = 0; ball.vy = 0;
+        player.height = player.vz = rival.height = rival.vz = 0;
+        playerJumpHeld = rivalJumpHeld = false;
+        ball.x = W / 2; ball.y = H / 2; ball.vx = 0; ball.vy = 0; ball.height = ball.r; ball.vz = 0;
       }
 
       function newMatch() {
@@ -366,7 +645,7 @@
 
       function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
 
-      function driveCar(car, throttle, steer, dt, boosting = false) {
+      function driveCar(car, throttle, steer, dt, boosting = false, jumping = false) {
         car.angle += steer * (1.9 + Math.min(Math.hypot(car.vx, car.vy) / 110, 1.2)) * dt;
         const forwardX = Math.cos(car.angle), forwardY = Math.sin(car.angle);
         const accel = boosting ? 430 : 260;
@@ -376,6 +655,14 @@
           car.boostFx = .12;
           car.vx += forwardX * 330 * dt;
           car.vy += forwardY * 330 * dt;
+          if (car.height > 0) car.vz = Math.min(290, car.vz + 220 * dt);
+        }
+        if (jumping && car.height <= 0) car.vz = 255;
+        car.height += car.vz * dt;
+        car.vz -= 680 * dt;
+        if (car.height <= 0) {
+          car.height = 0;
+          car.vz = 0;
         }
         const speed = Math.hypot(car.vx, car.vy);
         const maxSpeed = boosting ? 390 : 300;
@@ -398,8 +685,12 @@
         const reverse = keys.has("s") || keys.has("arrowdown");
         const left = keys.has("a") || keys.has("arrowleft");
         const right = keys.has("d") || keys.has("arrowright");
-        const boosting = (keys.has("shift") || keys.has(" ")) && boost > 0 && forward;
-        driveCar(player, forward ? 1 : reverse ? -.72 : 0, (left ? -1 : 0) + (right ? 1 : 0), dt, boosting);
+        const boosting = keys.has("shift") && boost > 0 && forward;
+        const playerJumpHeldNow = keys.has(" ");
+        const playerJumping = playerJumpHeldNow && !playerJumpHeld;
+        playerJumpHeld = playerJumpHeldNow;
+        driveCar(player, forward ? 1 : reverse ? -.72 : 0, (left ? -1 : 0) + (right ? 1 : 0), dt, boosting, playerJumping);
+        boost = Math.max(0, boost - (boosting ? 35 * dt : 0));
         boost = Math.min(100, boost + (boosting ? 0 : 7) * dt);
 
         if (onlineRole === "host") {
@@ -407,8 +698,12 @@
           const remoteReverse = remoteKeys.has("s") || remoteKeys.has("arrowdown");
           const remoteLeft = remoteKeys.has("a") || remoteKeys.has("arrowleft");
           const remoteRight = remoteKeys.has("d") || remoteKeys.has("arrowright");
-          const remoteBoosting = (remoteKeys.has("shift") || remoteKeys.has(" ")) && orangeBoost > 0 && remoteForward;
-          driveCar(rival, remoteForward ? 1 : remoteReverse ? -.72 : 0, (remoteLeft ? -1 : 0) + (remoteRight ? 1 : 0), dt, remoteBoosting);
+          const remoteBoosting = remoteKeys.has("shift") && orangeBoost > 0 && remoteForward;
+          const remoteJumpHeldNow = remoteKeys.has(" ");
+          const remoteJumping = remoteJumpHeldNow && !rivalJumpHeld;
+          rivalJumpHeld = remoteJumpHeldNow;
+          driveCar(rival, remoteForward ? 1 : remoteReverse ? -.72 : 0, (remoteLeft ? -1 : 0) + (remoteRight ? 1 : 0), dt, remoteBoosting, remoteJumping);
+          orangeBoost = Math.max(0, orangeBoost - (remoteBoosting ? 35 * dt : 0));
           orangeBoost = Math.min(100, orangeBoost + (remoteBoosting ? 0 : 7) * dt);
         } else {
           const dx = ball.x - rival.x, dy = ball.y - rival.y;
@@ -423,9 +718,20 @@
         collideCars();
 
         ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+        ball.height += ball.vz * dt;
+        ball.vz -= 680 * dt;
+        if (ball.height < ball.r) {
+          ball.height = ball.r;
+          ball.vz = Math.abs(ball.vz) > 24 ? Math.abs(ball.vz) * .58 : 0;
+        }
+        const ceiling = 88;
+        if (ball.height > ceiling) {
+          ball.height = ceiling;
+          ball.vz = -Math.abs(ball.vz) * .62;
+        }
         ball.vx *= Math.pow(.993, dt * 60);
         ball.vy *= Math.pow(.993, dt * 60);
-        const inGoalLane = ball.y > goalTop && ball.y < goalBottom;
+        const inGoalLane = ball.y > goalTop && ball.y < goalBottom && ball.height < 72;
         if (ball.x < field.left && inGoalLane) { score("orange"); return; }
         if (ball.x > field.right && inGoalLane) { score("blue"); return; }
         if (!inGoalLane) {
@@ -438,6 +744,7 @@
       }
 
       function collideWithBall(car, force) {
+        if (ball.height > car.height + 16 + ball.r) return;
         const dx = ball.x - car.x, dy = ball.y - car.y;
         const distance = Math.hypot(dx, dy) || 0.001;
         const minDistance = car.r + ball.r;
@@ -451,11 +758,13 @@
         ball.vy += ny * impulse;
         ball.vx += car.vx * .22;
         ball.vy += car.vy * .22;
+        if (car.vz > 0) ball.vz += car.vz * .65;
         car.vx -= nx * impulse * .12;
         car.vy -= ny * impulse * .12;
       }
 
       function collideCars() {
+        if (Math.abs(player.height - rival.height) > 30) return;
         const dx = rival.x - player.x, dy = rival.y - player.y;
         const dist = Math.hypot(dx, dy) || .001;
         const minDist = player.r + rival.r;
@@ -675,118 +984,61 @@
         onlineStatus.textContent = "Offline · direct peer-to-peer";
       }
 
+      const ballShadow = new THREE.Mesh(
+        new THREE.CircleGeometry(.7, 32),
+        new THREE.MeshBasicMaterial({ color: "#020a0b", transparent: true, opacity: .42, depthWrite: false })
+      );
+      ballShadow.rotation.x = -Math.PI / 2;
+      ballShadow.position.y = .035;
+      world.add(ballShadow);
+
+      function placeObject(object, x, y, height = 0) {
+        object.position.set((x - W / 2) * SCALE, height * SCALE, (y - H / 2) * SCALE);
+      }
+
       function draw() {
-        ctx.clearRect(0, 0, W, H);
-        const bg = ctx.createLinearGradient(0, 0, 0, H);
-        bg.addColorStop(0, "#102e43"); bg.addColorStop(1, "#071b2b");
-        ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+        placeObject(playerModel, player.x, player.y, player.height);
+        placeObject(rivalModel, rival.x, rival.y, rival.height);
+        playerModel.rotation.y = -player.angle;
+        rivalModel.rotation.y = -rival.angle;
+        playerModel.userData.shell.rotation.z = clamp(player.vz * .0012, -.28, .28);
+        rivalModel.userData.shell.rotation.z = clamp(rival.vz * .0012, -.28, .28);
+        for (const wheel of playerModel.userData.wheels) wheel.rotation.z += Math.hypot(player.vx, player.vy) * .0008;
+        for (const wheel of rivalModel.userData.wheels) wheel.rotation.z += Math.hypot(rival.vx, rival.vy) * .0008;
+        playerModel.userData.flame.visible = player.boostFx > 0;
+        rivalModel.userData.flame.visible = rival.boostFx > 0;
+        playerModel.userData.flame.scale.setScalar(.7 + Math.random() * .65);
+        rivalModel.userData.flame.scale.setScalar(.7 + Math.random() * .65);
 
-        drawStands();
-        ctx.fillStyle = "#123b4c";
-        ctx.fillRect(field.left, field.top, field.right - field.left, field.bottom - field.top);
-        ctx.save();
-        ctx.beginPath(); ctx.rect(field.left, field.top, field.right - field.left, field.bottom - field.top); ctx.clip();
-        for (let i = 0; i < 10; i++) {
-          ctx.fillStyle = i % 2 ? "rgba(89, 190, 173, .035)" : "rgba(5, 23, 35, .08)";
-          ctx.fillRect(field.left + i * (field.right - field.left) / 10, field.top, (field.right - field.left) / 10, field.bottom - field.top);
-        }
-        ctx.strokeStyle = "rgba(189, 234, 239, .25)";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(field.left, field.top, field.right - field.left, field.bottom - field.top);
-        ctx.beginPath(); ctx.moveTo(W/2, field.top); ctx.lineTo(W/2, field.bottom); ctx.stroke();
-        ctx.beginPath(); ctx.arc(W/2, H/2, 72, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = "rgba(198, 238, 241, .48)";
-        ctx.beginPath(); ctx.arc(W/2, H/2, 3, 0, Math.PI * 2); ctx.fill();
-        ctx.restore();
+        placeObject(ballModel, ball.x, ball.y, ball.height);
+        ballModel.rotation.x += ball.vy * .00035;
+        ballModel.rotation.z += ball.vx * .00035;
+        ballShadow.position.x = (ball.x - W / 2) * SCALE;
+        ballShadow.position.z = (ball.y - H / 2) * SCALE;
+        const shadowScale = Math.max(.48, 1 - ball.height / 220);
+        ballShadow.scale.setScalar(shadowScale);
+        ballShadow.material.opacity = Math.max(.08, .42 - ball.height / 500);
 
-        drawGoal(field.left - 18, goalTop, 18, goalBottom - goalTop, "#36c9ff");
-        drawGoal(field.right, goalTop, 18, goalBottom - goalTop, "#ff914c");
-        drawCar(player);
-        drawCar(rival);
-        drawBall();
+        const targetX = (player.x - W / 2) * SCALE;
+        const targetZ = (player.y - H / 2) * SCALE;
+        const behind = 8.5;
+        cameraPosition.set(
+          targetX - Math.cos(player.angle) * behind,
+          4.8 + player.height * SCALE * .5,
+          targetZ - Math.sin(player.angle) * behind
+        );
+        camera.position.lerp(cameraPosition, .095);
+        cameraLook.set(
+          targetX + Math.cos(player.angle) * 2.4,
+          1.1 + player.height * SCALE * .25,
+          targetZ + Math.sin(player.angle) * 2.4
+        );
+        camera.lookAt(cameraLook);
+        renderer.render(scene, camera);
+
         const shownBoost = onlineRole === "guest" ? orangeBoost : boost;
         boostFill.style.width = `${shownBoost}%`;
         boostValue.textContent = Math.round(shownBoost);
-        requestAnimationFrame(loop);
-      }
-
-      function drawStands() {
-        for (let row = 0; row < 2; row++) {
-          ctx.fillStyle = row ? "#0a1c2a" : "#0c2232";
-          ctx.fillRect(0, row ? 35 : 0, W, 32);
-          for (let i = 0; i < 76; i++) {
-            const x = 8 + i * 13.2, y = 10 + row * 34;
-            ctx.fillStyle = ["#29647a", "#b98152", "#4b8d84", "#34506a"][i % 4];
-            ctx.globalAlpha = .45 + ((i * 13) % 4) * .1;
-            ctx.fillRect(x, y, 4, 7);
-          }
-        }
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = "#0a1c2a";
-        ctx.fillRect(0, 533, W, 67);
-        for (let i = 0; i < 76; i++) {
-          ctx.fillStyle = ["#29647a", "#b98152", "#4b8d84", "#34506a"][i % 4];
-          ctx.globalAlpha = .4 + ((i * 7) % 5) * .1;
-          ctx.fillRect(8 + i * 13.2, 557 + (i % 2) * 13, 4, 7);
-        }
-        ctx.globalAlpha = 1;
-      }
-
-      function drawGoal(x, y, width, height, color) {
-        ctx.save();
-        ctx.fillStyle = color; ctx.globalAlpha = .2; ctx.fillRect(x, y, width, height);
-        ctx.globalAlpha = .85; ctx.strokeStyle = color; ctx.lineWidth = 3;
-        ctx.strokeRect(x, y, width, height);
-        ctx.globalAlpha = .22; ctx.lineWidth = 1;
-        for (let yy = y + 10; yy < y + height; yy += 16) {
-          ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + width, yy); ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      function drawCar(car) {
-        ctx.save();
-        ctx.translate(car.x, car.y);
-        ctx.rotate(car.angle);
-        if (car.boostFx > 0) {
-          ctx.fillStyle = "#ffe27a";
-          ctx.globalAlpha = .9;
-          ctx.beginPath(); ctx.moveTo(-20, -7); ctx.lineTo(-38 - Math.random() * 12, 0); ctx.lineTo(-20, 7); ctx.closePath(); ctx.fill();
-          ctx.globalAlpha = 1;
-        }
-        ctx.shadowColor = car.color; ctx.shadowBlur = 14;
-        ctx.fillStyle = "#06131c";
-        roundedRect(-21, -16, 43, 32, 9); ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = car.color;
-        roundedRect(-22, -13, 43, 26, 8); ctx.fill();
-        ctx.fillStyle = car.trim;
-        roundedRect(-4, -10, 15, 20, 5); ctx.fill();
-        ctx.fillStyle = "rgba(3, 15, 24, .8)";
-        roundedRect(-13, -9, 12, 18, 4); ctx.fill();
-        ctx.fillStyle = "#fff4d2";
-        ctx.fillRect(16, -9, 3, 5); ctx.fillRect(16, 4, 3, 5);
-        ctx.fillStyle = "#ff4f59";
-        ctx.fillRect(-21, -9, 3, 5); ctx.fillRect(-21, 4, 3, 5);
-        ctx.restore();
-      }
-
-      function roundedRect(x, y, width, height, radius) {
-        ctx.beginPath();
-        ctx.roundRect(x, y, width, height, radius);
-      }
-
-      function drawBall() {
-        ctx.save();
-        ctx.shadowColor = "rgba(216, 245, 255, .75)"; ctx.shadowBlur = 18;
-        const gradient = ctx.createRadialGradient(ball.x - 6, ball.y - 7, 2, ball.x, ball.y, ball.r);
-        gradient.addColorStop(0, "#ffffff"); gradient.addColorStop(.55, "#e5f4f6"); gradient.addColorStop(1, "#89a9b5");
-        ctx.fillStyle = gradient;
-        ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2); ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = "rgba(39, 73, 89, .45)"; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r * .56, 0, Math.PI * 2); ctx.stroke();
-        ctx.restore();
       }
 
       function loop(time) {
@@ -801,6 +1053,7 @@
           }));
         }
         draw();
+        requestAnimationFrame(loop);
       }
 
       window.addEventListener("keydown", event => {
