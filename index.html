@@ -65,7 +65,7 @@
     }
 
     .online-bar button,
-    .online-bar input {
+    .online-bar textarea {
       min-height: 36px;
       padding: 7px 11px;
       border: 1px solid rgba(168, 218, 255, .25);
@@ -78,9 +78,16 @@
 
     .online-bar button { font-weight: 850; cursor: pointer; }
     .online-bar button:hover { background: #1b4058; }
-    .online-bar input { width: 130px; text-transform: uppercase; }
-    .online-bar input::placeholder { color: #7892a6; }
+    .online-bar textarea {
+      flex: 1 1 300px;
+      min-width: 210px;
+      min-height: 56px;
+      resize: vertical;
+      font: .68rem ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .online-bar textarea::placeholder { color: #7892a6; }
     .online-status { color: #9eb4c9; font-size: .75rem; }
+    .online-help { flex-basis: 100%; color: #8ca5b9; font-size: .72rem; line-height: 1.5; }
 
     .game {
       position: relative;
@@ -257,11 +264,14 @@
       <div class="hint">A fast little car-soccer showdown.<br>First to score wins the moment.</div>
     </header>
 
-    <div class="online-bar" aria-label="Online multiplayer">
-      <button id="hostOnline" type="button">HOST ONLINE</button>
-      <input id="roomCode" maxlength="6" placeholder="ROOM CODE" aria-label="Room code">
-      <button id="joinOnline" type="button">JOIN ROOM</button>
-      <span class="online-status" id="onlineStatus" aria-live="polite">Offline mode</span>
+    <div class="online-bar" aria-label="Peer-to-peer multiplayer">
+      <button id="createOffer" type="button">CREATE INVITE</button>
+      <button id="acceptOffer" type="button">ACCEPT OFFER</button>
+      <button id="connectAnswer" type="button">CONNECT ANSWER</button>
+      <button id="copySignal" type="button">COPY CODE</button>
+      <textarea id="signalCode" rows="2" placeholder="Paste an invite or answer code here" aria-label="Connection code"></textarea>
+      <span class="online-status" id="onlineStatus" aria-live="polite">Offline · direct peer-to-peer</span>
+      <div class="online-help">Player 1: create an invite and send the code. Player 2: paste it, choose Accept Offer, then send the answer back. Player 1 pastes that answer and chooses Connect Answer.</div>
     </div>
 
     <section class="game" aria-label="Turbo Pitch game">
@@ -297,7 +307,7 @@
       const boostValue = document.querySelector("#boostValue");
       const notice = document.querySelector("#notice");
       const onlineStatus = document.querySelector("#onlineStatus");
-      const roomCodeInput = document.querySelector("#roomCode");
+      const signalCode = document.querySelector("#signalCode");
       const blueLabel = document.querySelector("#blueLabel");
       const orangeLabel = document.querySelector("#orangeLabel");
 
@@ -309,7 +319,7 @@
       let blueScore = 0, orangeScore = 0, boost = 100, orangeBoost = 100;
       let lastTime = 0, lastStateSent = 0, noticeTimer = 0;
       let gameOver = false;
-      let socket = null, onlineRole = "offline", roomCode = "";
+      let peerConnection = null, dataChannel = null, onlineRole = "offline";
 
       const ball = { x: W / 2, y: H / 2, vx: 0, vy: 0, r: 16 };
       const player = makeCar(255, H / 2, 0, "#35c8ff", "#d9f7ff");
@@ -477,8 +487,8 @@
       }
 
       function sendInput() {
-        if (socket?.readyState === WebSocket.OPEN && onlineRole === "guest") {
-          socket.send(JSON.stringify({ type: "input", keys: [...keys] }));
+        if (dataChannel?.readyState === "open" && onlineRole === "guest") {
+          dataChannel.send(JSON.stringify({ type: "input", keys: [...keys] }));
         }
       }
 
@@ -502,56 +512,167 @@
         }
       }
 
-      function connectOnline(action, code = "") {
-        if (socket && socket.readyState <= WebSocket.OPEN) socket.close();
-        onlineStatus.textContent = "Connecting…";
-        onlineRole = "offline";
-        roomCode = "";
-        remoteKeys.clear();
-        const address = location.protocol === "file:"
-          ? "ws://localhost:3000"
-          : `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`;
-        const connection = new WebSocket(address);
-        socket = connection;
-        connection.addEventListener("open", () => {
-          connection.send(JSON.stringify(action === "create"
-            ? { type: "create" }
-            : { type: "join", room: code }));
-        });
-        connection.addEventListener("message", event => {
-          let message;
-          try { message = JSON.parse(event.data); }
-          catch { onlineStatus.textContent = "Received invalid server data"; return; }
-          if (message.type === "welcome") {
-            onlineRole = message.role;
-            roomCode = message.room;
-            roomCodeInput.value = roomCode;
-            updateOnlineLabels();
-            onlineStatus.textContent = `Room ${roomCode} · ${onlineRole === "host" ? "Share this code" : "Connected as player 2"}`;
-          } else if (message.type === "peer-joined") {
-            onlineStatus.textContent = `Room ${roomCode} · opponent connected`;
-          } else if (message.type === "peer-left") {
-            remoteKeys.clear();
-            onlineStatus.textContent = `Room ${roomCode} · opponent disconnected`;
-          } else if (message.type === "input" && onlineRole === "host" && Array.isArray(message.keys)) {
-            remoteKeys.clear();
-            for (const key of message.keys) remoteKeys.add(key);
-          } else if (message.type === "state" && onlineRole === "guest") {
-            applyState(message.state);
-          } else if (message.type === "error") {
-            onlineStatus.textContent = message.message;
-          }
-        });
-        connection.addEventListener("close", () => {
-          if (socket !== connection) return;
-          if (onlineRole !== "offline") onlineStatus.textContent = "Connection closed · offline mode";
-          onlineRole = "offline";
+      function handlePeerMessage(raw) {
+        let message;
+        try { message = JSON.parse(raw); }
+        catch {
+          onlineStatus.textContent = "Received invalid game data";
+          return;
+        }
+        if (message.type === "input" && onlineRole === "host" && Array.isArray(message.keys)) {
           remoteKeys.clear();
-          updateOnlineLabels();
+          for (const key of message.keys) {
+            if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "shift", " "].includes(key)) {
+              remoteKeys.add(key);
+            }
+          }
+        } else if (message.type === "state" && onlineRole === "guest") {
+          applyState(message.state);
+        }
+      }
+
+      function setUpDataChannel(channel) {
+        dataChannel = channel;
+        channel.onopen = () => {
+          onlineStatus.textContent = onlineRole === "host" ? "Opponent connected · you are blue" : "Connected · you are orange";
+        };
+        channel.onmessage = event => handlePeerMessage(event.data);
+        channel.onclose = () => {
+          if (dataChannel !== channel) return;
+          dataChannel = null;
+          remoteKeys.clear();
+          onlineStatus.textContent = "Peer connection closed";
+        };
+        channel.onerror = () => {
+          onlineStatus.textContent = "Peer data channel error";
+        };
+      }
+
+      function createPeerConnection(role) {
+        if (peerConnection) peerConnection.close();
+        dataChannel = null;
+        remoteKeys.clear();
+        onlineRole = role;
+        updateOnlineLabels();
+        const connection = new RTCPeerConnection({
+          iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
         });
-        connection.addEventListener("error", () => {
-          onlineStatus.textContent = "Can't reach server; start server.js first";
+        peerConnection = connection;
+        connection.ondatachannel = event => setUpDataChannel(event.channel);
+        connection.onconnectionstatechange = () => {
+          if (peerConnection !== connection) return;
+          if (connection.connectionState === "failed") {
+            onlineStatus.textContent = "Connection failed; exchange fresh codes and retry";
+          } else if (connection.connectionState === "disconnected") {
+            onlineStatus.textContent = "Peer disconnected; reconnecting…";
+          }
+        };
+        return connection;
+      }
+
+      function waitForIceGathering(connection) {
+        if (connection.iceGatheringState === "complete") return Promise.resolve();
+        return new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            connection.removeEventListener("icegatheringstatechange", checkState);
+            reject(new Error("ICE gathering timed out; check your network connection"));
+          }, 20000);
+          function checkState() {
+            if (connection.iceGatheringState !== "complete") return;
+            clearTimeout(timeout);
+            connection.removeEventListener("icegatheringstatechange", checkState);
+            resolve();
+          }
+          connection.addEventListener("icegatheringstatechange", checkState);
+          checkState();
         });
+      }
+
+      function ensureCandidates(connection) {
+        if (!connection.localDescription?.sdp.includes("a=candidate:")) {
+          throw new Error("No network candidates found; check WebRTC and STUN access on this network");
+        }
+      }
+
+      function readSignal(expectedType) {
+        let description;
+        try { description = JSON.parse(signalCode.value.trim()); }
+        catch { throw new Error("Paste a valid connection code first"); }
+        if (description.type !== expectedType || typeof description.sdp !== "string") {
+          throw new Error(`Expected a WebRTC ${expectedType}`);
+        }
+        return description;
+      }
+
+      async function createInvite() {
+        try {
+          if (!("RTCPeerConnection" in window)) throw new Error("This browser does not support WebRTC");
+          onlineStatus.textContent = "Creating invite…";
+          const connection = createPeerConnection("host");
+          setUpDataChannel(connection.createDataChannel("turbo-pitch"));
+          await connection.setLocalDescription(await connection.createOffer());
+          await waitForIceGathering(connection);
+          ensureCandidates(connection);
+          signalCode.value = JSON.stringify(connection.localDescription);
+          onlineStatus.textContent = "Invite ready · send the code to Player 2";
+        } catch (error) {
+          disconnectPeer();
+          onlineStatus.textContent = error.message || "Could not create an invite";
+        }
+      }
+
+      async function acceptInvite() {
+        try {
+          if (!("RTCPeerConnection" in window)) throw new Error("This browser does not support WebRTC");
+          const offer = readSignal("offer");
+          onlineStatus.textContent = "Creating answer…";
+          const connection = createPeerConnection("guest");
+          await connection.setRemoteDescription(offer);
+          await connection.setLocalDescription(await connection.createAnswer());
+          await waitForIceGathering(connection);
+          ensureCandidates(connection);
+          signalCode.value = JSON.stringify(connection.localDescription);
+          onlineStatus.textContent = "Answer ready · send it back to Player 1";
+        } catch (error) {
+          disconnectPeer();
+          onlineStatus.textContent = error.message || "Could not accept the invite";
+        }
+      }
+
+      async function connectAnswer() {
+        try {
+          if (!peerConnection || onlineRole !== "host") throw new Error("Create an invite before connecting");
+          await peerConnection.setRemoteDescription(readSignal("answer"));
+          onlineStatus.textContent = "Answer accepted · connecting…";
+        } catch (error) {
+          onlineStatus.textContent = error.message || "Could not connect to the answer";
+        }
+      }
+
+      async function copySignal() {
+        if (!signalCode.value.trim()) {
+          onlineStatus.textContent = "Create or paste a connection code first";
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(signalCode.value);
+          onlineStatus.textContent = "Connection code copied";
+        } catch {
+          signalCode.focus();
+          signalCode.select();
+          onlineStatus.textContent = "Code selected · copy it with Ctrl+C or ⌘C";
+        }
+      }
+
+      function disconnectPeer() {
+        if (dataChannel) dataChannel.close();
+        if (peerConnection) peerConnection.close();
+        dataChannel = null;
+        peerConnection = null;
+        onlineRole = "offline";
+        remoteKeys.clear();
+        updateOnlineLabels();
+        onlineStatus.textContent = "Offline · direct peer-to-peer";
       }
 
       function draw() {
@@ -672,9 +793,9 @@
         const dt = Math.min((time - (lastTime || time)) / 1000, .033);
         lastTime = time;
         update(dt);
-        if (onlineRole === "host" && socket?.readyState === WebSocket.OPEN && time - lastStateSent >= 50) {
+        if (onlineRole === "host" && dataChannel?.readyState === "open" && time - lastStateSent >= 50) {
           lastStateSent = time;
-          socket.send(JSON.stringify({
+          dataChannel.send(JSON.stringify({
             type: "state",
             state: { ball, player, rival, blueScore, orangeScore, boost, orangeBoost, gameOver }
           }));
@@ -683,6 +804,7 @@
       }
 
       window.addEventListener("keydown", event => {
+        if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select")) return;
         const key = event.key.toLowerCase();
         if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) event.preventDefault();
         keys.add(key);
@@ -698,15 +820,10 @@
         sendInput();
       });
       document.querySelector("#restart").addEventListener("click", newMatch);
-      document.querySelector("#hostOnline").addEventListener("click", () => connectOnline("create"));
-      document.querySelector("#joinOnline").addEventListener("click", () => {
-        const code = roomCodeInput.value.trim().toUpperCase();
-        if (!/^[A-Z0-9]{6}$/.test(code)) {
-          onlineStatus.textContent = "Enter a 6-character room code";
-          return;
-        }
-        connectOnline("join", code);
-      });
+      document.querySelector("#createOffer").addEventListener("click", createInvite);
+      document.querySelector("#acceptOffer").addEventListener("click", acceptInvite);
+      document.querySelector("#connectAnswer").addEventListener("click", connectAnswer);
+      document.querySelector("#copySignal").addEventListener("click", copySignal);
       showNotice(1100);
       requestAnimationFrame(loop);
     })();
